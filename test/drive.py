@@ -6,7 +6,7 @@ them).
 
 Usage: drive.py BUILD_DIR OUT_DIR SCENARIO
 Scenarios: menu, two (two players by wheel and Centre), touch (two players by touch), q2 (vs the Q2),
-quit (by wheel and Centre), quit_tap"""
+quit (by wheel and Centre), quit_tap, pad (a controller through Devices)"""
 import os, shutil, signal, socket, subprocess, sys, tempfile, time
 
 build, outdir, scenario = sys.argv[1:4]
@@ -48,6 +48,12 @@ wait_for(lambda: state(), 5, 'first frame')
 s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 send = lambda m: s.sendto(m.encode(), SOCK)
 CENTRE, RETURN = 218, 170
+
+PAD = '/tmp/q2-devices.pad'
+def pad(btn=0, lx=0, ly=0, hold=0.06):  # a report as Devices sends it, then all let go
+    s.sendto(f'p {btn:x} {lx} {ly} 0 0 0 0\n'.encode(), PAD); time.sleep(hold)
+    s.sendto(b'p 0 0 0 0 0 0 0\n', PAD); time.sleep(0.1)
+A, B, MENU, UP, DOWN, LEFT, RIGHT, RB = 0x1, 0x2, 0x80, 0x800, 0x1000, 0x2000, 0x4000, 0x20
 
 def key(code, hold=0.05):
     send(f'k d {code}'); time.sleep(hold); send(f'k u {code}'); time.sleep(0.12)
@@ -97,6 +103,44 @@ if scenario in ('quit', 'quit_tap'):
             break
         time.sleep(0.05)
     results['ended_itself'] = int(proc.poll() == 0)
+elif scenario == 'pad':
+    results['bound'] = int(os.path.exists(PAD))
+    pad(DOWN); results['menu_down'] = state()['menu']                 # 1
+    pad(DOWN); lv = state()['level']
+    pad(RIGHT); results['level_right'] = (state()['level'] - lv) % 3   # 1
+    pad(LEFT); results['level_back'] = state()['level'] - lv            # 0
+    pad(UP); pad(A); time.sleep(0.2)                                     # Play with a Friend
+    results['mode'] = state()['mode']; results['screen'] = state()['screen']
+    pad(RIGHT); results['cursor_right'] = state()['cursor']             # 4 -> 5
+    pad(A); results['x_at_5'] = board()[5]
+    # after a move the cursor goes on to the next empty square: 6
+    pad(0, 0, -30000); results['stick_up'] = state()['cursor']          # 6 -> 3
+    # a tap shorter than a frame: the press and its release in one burst
+    s.sendto(b'p 1 0 0 0 0 0 0\n', PAD); s.sendto(b'p 0 0 0 0 0 0 0\n', PAD); time.sleep(0.15)
+    results['o_at_3'] = board()[3]
+    pad(UP); results['held_from'] = state()['cursor']                    # 4 -> 1
+    # down held: a step at once, another after 380 ms (1 -> 4 -> 7), then the edge
+    s.sendto(f'p {DOWN:x} 0 0 0 0 0 0\n'.encode(), PAD); time.sleep(0.75)
+    s.sendto(b'p 0 0 0 0 0 0 0\n', PAD); time.sleep(0.1)
+    results['held_to'] = state()['cursor']
+    # diagonals: the D-pad's two at once onto the X at 5 (a filled square: A does nothing there)
+    pad(UP | RIGHT); results['diag'] = state()['cursor']                # 7 -> 5
+    turn = state()['turn']; pad(A)
+    results['a_on_filled'] = int(board()[5] == 1 and state()['turn'] == turn)
+    snap('filled')
+    # the stick pushed up-left, the axes crossing their threshold a report apart
+    s.sendto(b'p 0 -30000 0 0 0 0 0\n', PAD); time.sleep(0.02)
+    s.sendto(b'p 0 -26000 -26000 0 0 0 0\n', PAD); time.sleep(0.12)
+    s.sendto(b'p 0 0 0 0 0 0 0\n', PAD); time.sleep(0.1)
+    results['stick_diag'] = state()['cursor']                           # 5 -> 1
+    # a row and a column full, the cursor in their corner: before, nothing straight on was empty
+    pad(A); results['x_at_1'] = board()[1]                              # X at 1; the cursor on to 2
+    pad(LEFT); pad(LEFT); pad(A); results['o_at_0'] = board()[0]        # 2 -> 1 (filled) -> 0: O
+    pad(RIGHT, hold=0.02); pad(RIGHT, hold=0.02)                        # to 2 (cursor came to 2 after O)
+    results['corner'] = state()['cursor']
+    pad(DOWN); pad(DOWN); results['past_filled'] = state()['cursor']   # 2 -> 5 (X) -> 8
+    snap('board')
+    pad(B); time.sleep(0.1); results['back'] = state()['screen']        # 0
 elif scenario == 'menu':
     snap('title')
     wheel(2); snap('level'); results['sel_level'] = state()['menu']
@@ -184,6 +228,7 @@ print('save:', open(sav).read().replace('\n', ' | ') if os.path.exists(sav) else
 print('exit status:', status)
 print('panel:', open(os.path.join(card, 'fb.final')).read().strip() if os.path.exists(os.path.join(card, 'fb.final')) else '-')
 print('socket left:', os.path.exists(SOCK))
+print('pad socket left:', os.path.exists('/tmp/q2-devices.pad'))
 for k, v in end.items():
     print(f'end: {k}: {v}')
 for k, v in results.items():

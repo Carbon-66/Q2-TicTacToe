@@ -4,6 +4,9 @@
  *   Centre        puts your mark in the highlighted square / picks
  *   touch         tap a square to play there; tap a menu line to pick it
  *   Return        back to the menu (in the menu, nothing: holding it is Q2 Pod's, and leaves)
+ *   a controller  through Devices: D-pad or left stick to move (anywhere on the board, diagonals
+ *                 too; up and down the menu, left and right on the level), A to play or pick, B or Menu back to the
+ *                 menu, LB and RB as the wheel; the Xbox button is Return
  *   Quit          the menu's last button, an X in an O: the game ends itself, and Q2 Pod repaints
  *                 (it eats the release of a Centre still down, so nothing under it is pressed)
  *
@@ -205,10 +208,85 @@ static void on_centre(void) {
     } else if (!q2s_turn()) place(g.cursor);
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * A controller, through Devices */
+#define STICK_ON 0x5000  /* past this from centre the stick is a direction (Devices' own) */
+#define STICK_OFF 0x3800 /* and back under this lets it go */
+#define GATHER 60000     /* a new direction waits this long for its partner, so diagonals step once */
+#define REPEAT_FIRST 380000
+#define REPEAT 150000
+#define PAD_DIRS (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT)
+static struct {
+    unsigned held;     /* buttons and stick directions down */
+    int sx, sy;        /* the stick: -1, 0, 1 each way */
+    unsigned pend;     /* directions gathered for the next step */
+    uint64_t due;      /* when it is taken */
+    unsigned rep;      /* directions repeating, and their next step */
+    uint64_t repeat;
+} pad;
+
+/* one step: on the board, anywhere (a filled square too, so no layout can corner it), diagonals
+ * included; in the menu, up and down, and left and right on the level */
+static void pad_step(unsigned d) {
+    int dx = !!(d & PAD_RIGHT) - !!(d & PAD_LEFT), dy = !!(d & PAD_DOWN) - !!(d & PAD_UP);
+    if (g.screen == MENU) {
+        if (dy) g.menu_sel = (g.menu_sel + MENU_ITEMS + dy) % MENU_ITEMS;
+        else if (dx && g.menu_sel == 2) g.level = (g.level + LEVELS + dx) % LEVELS, save();
+        return;
+    }
+    if (g.over || q2s_turn()) return;
+    int x = g.cursor % 3 + dx, y = g.cursor / 3 + dy;
+    x = x < 0 ? 0 : x > 2 ? 2 : x;
+    y = y < 0 ? 0 : y > 2 ? 2 : y;
+    g.cursor = y * 3 + x;
+}
+
+static int stick(int v, int was) {
+    int m = v < 0 ? -v : v;
+    if (m > STICK_ON) return v < 0 ? -1 : 1;
+    return m < STICK_OFF ? 0 : was;
+}
+
+static void pad_report(unsigned btn, int lx, int ly) {
+    pad.sx = stick(lx, pad.sx), pad.sy = stick(ly, pad.sy); /* y rises down */
+    unsigned now_held = btn & 0x7fff;
+    if (pad.sx) now_held |= pad.sx < 0 ? PAD_LEFT : PAD_RIGHT;
+    if (pad.sy) now_held |= pad.sy < 0 ? PAD_UP : PAD_DOWN;
+    unsigned pressed = now_held & ~pad.held;
+    pad.held = now_held;
+    if (pressed & PAD_DIRS) { /* a new direction: gather what comes with it, then one step */
+        if (!pad.pend) pad.due = now + GATHER;
+        pad.pend |= now_held & PAD_DIRS;
+        pad.rep = 0;
+    }
+    if (pad.pend) pad.pend |= now_held & PAD_DIRS;
+    if (pressed & PAD_A) on_centre();
+    if (pressed & (PAD_B | PAD_MENU) && g.screen == PLAY) g.screen = MENU;
+    if (pressed & (PAD_LB | PAD_RB)) {
+        int dir = pressed & PAD_RB ? 1 : -1;
+        if (g.screen == MENU) g.menu_sel = (g.menu_sel + MENU_ITEMS + dir) % MENU_ITEMS;
+        else human_move_step(dir);
+    }
+}
+
+static void pad_tick(void) {
+    if (pad.pend && now >= pad.due) {
+        pad_step(pad.pend);
+        pad.pend = 0;
+        pad.rep = pad.held & PAD_DIRS, pad.repeat = now + REPEAT_FIRST;
+    }
+    pad.rep &= pad.held; /* a direction let go stops repeating */
+    if (pad.rep && now >= pad.repeat) {
+        pad_step(pad.rep);
+        pad.repeat = now + REPEAT;
+    }
+}
+
 static void handle_input(void) {
     int kind, a, b, c;
     while (next_event(&kind, &a, &b, &c)) {
-        if (kind == 'w') {
+        if (kind == 'p') pad_report((unsigned)a, b, c);
+        else if (kind == 'w') {
             in.wheel_acc += a;
             /* travel rises anticlockwise: clockwise is forward */
             while (in.wheel_acc <= -WHEEL_STEP) {
@@ -344,11 +422,11 @@ static void draw_play(void) {
     draw_tag(VIEW_W - 4 - TAG_W, PO, vs ? "Q2" : "Player 2", g.score[1], o_lit, !vs);
 
     /* the highlight: mustard, a dashed edge, and a faint X (or O) */
-    if (!g.over && !q2s_turn() && !g.board[g.cursor]) {
+    if (!g.over && !q2s_turn()) { /* a controller can rest on a filled square: no faint mark there */
         float x = BX + (g.cursor % 3) * CS, y = BY + (g.cursor / 3) * CS;
         rrect(x + 8, y + 8, CS - 16, CS - 16, 12, MUSTARD, 90);
         rrect_dash(x + 8, y + 8, CS - 16, CS - 16, 12, 3, MUSTARD_DARK, 256);
-        draw_mark(g.turn, cell_cx(g.cursor), cell_cy(g.cursor), 1, 1, 77);
+        if (!g.board[g.cursor]) draw_mark(g.turn, cell_cx(g.cursor), cell_cy(g.cursor), 1, 1, 77);
     }
 
     /* the marks; at the end the three in a row pulse and the rest fade */
@@ -455,6 +533,7 @@ int game_main(void) {
     while (!quit_asked() && !g.quit) {
         now = now_us();
         handle_input();
+        pad_tick();
         if (g.screen == PLAY && q2s_turn() && now >= g.think_until) {
             int m = ai_move(g.board, PO, g.level, rnd);
             g.last_q2_move = m;

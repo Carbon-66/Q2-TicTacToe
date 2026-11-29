@@ -12,6 +12,10 @@
  *   input   text datagrams on /tmp/q2-tictactoe.input.sock: "k d CODE" / "k u CODE", "t d|m|u X Y"
  *           (in the view's 375 x 320 px) and "w N" (the wheel's raw travel, 200 a turn, rising
  *           anticlockwise). Return held 700 ms is Q2 Pod's: it TERMs the game.
+ *   pad     a Bluetooth controller through Devices (github.com/DiamondBond/q2-devices): bound at
+ *           /tmp/q2-devices.pad, the game gets each report as "p BUTTONS LX LY RX RY LT RT", and Devices
+ *           presses none of the Q2's controls meanwhile but the Xbox button, which is Return. The
+ *           socket goes at the end, so Devices drives the Q2 again. q2app has needs=devices.
  *   sound   none: no audio=1, so the music plays on and Play/Pause and the side buttons stay the
  *           player's. */
 #include <errno.h>
@@ -31,9 +35,10 @@
 
 #include "tt.h"
 
-#define VERSION "1.1"
+#define VERSION "1.2"
 #define APP_DIR "/mnt/mmc/.tictactoe"
 #define INPUT_SOCK "/tmp/q2-tictactoe.input.sock"
+#define PAD_SOCK "/tmp/q2-devices.pad"
 #define LOG_FILE "tictactoe.log"
 #define FB_W 320 /* the portrait panel */
 #define FB_H 375
@@ -115,11 +120,21 @@ static void fb_close(void) {
 /* ---------------------------------------------------------------------------------------------
  * Input */
 
-static int sock = -1;
+static int sock = -1, pad = -1;
 
 int next_event(int *kind, int *a, int *b, int *c) {
-    char m[64], ch = 0;
+    char m[96], ch = 0;
     ssize_t n;
+    /* the controller's reports, each in turn, so a quick tap's press and release both count */
+    while (pad >= 0 && (n = recv(pad, m, sizeof m - 1, MSG_DONTWAIT)) > 0) {
+        m[n] = 0;
+        unsigned btn;
+        int lx, ly;
+        if (sscanf(m, "p %x %d %d", &btn, &lx, &ly) == 3) {
+            *kind = 'p', *a = (int)btn, *b = lx, *c = ly;
+            return 1;
+        }
+    }
     while (sock >= 0 && (n = recv(sock, m, sizeof m - 1, MSG_DONTWAIT)) > 0) {
         m[n] = 0;
         int x = 0, y = 0;
@@ -139,6 +154,17 @@ int next_event(int *kind, int *a, int *b, int *c) {
     return 0;
 }
 
+static void pad_open(void) {
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    strcpy(addr.sun_path, PAD_SOCK);
+    unlink(PAD_SOCK);
+    pad = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (pad >= 0 && bind(pad, (const struct sockaddr *)&addr, sizeof addr)) close(pad), pad = -1;
+    if (pad < 0) fprintf(stderr, "No controller socket at %s (errno %d)\n", PAD_SOCK, errno);
+}
+
 static int input_open(void) {
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
@@ -155,6 +181,7 @@ static int input_open(void) {
 static void cleanup(void) {
     fb_close();
     if (sock >= 0) close(sock), sock = -1, unlink(INPUT_SOCK);
+    if (pad >= 0) close(pad), pad = -1, unlink(PAD_SOCK); /* Devices drives the Q2 again */
 }
 
 int main(int argc, char **argv) {
@@ -181,6 +208,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (!input_open()) fprintf(stderr, "No input socket at %s (errno %d)\n", INPUT_SOCK, errno);
+    pad_open();
 
     uint64_t t0 = now_us();
     int status = game_main();

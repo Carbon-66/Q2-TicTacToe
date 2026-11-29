@@ -19,7 +19,12 @@
 uint64_t now_us(void);
 void present(const uint32_t *frame); /* a VIEW_W x VIEW_H XRGB frame onto the panel */
 int quit_asked(void);
-int next_event(int *kind, int *a, int *b, int *c); /* 'k' (a 1 down/0 up, b code), 't' (a 'd'/'m'/'u', b x, c y), 'w' (a travel) */
+int next_event(int *kind, int *a, int *b, int *c); /* 'k' (a 1 down/0 up, b code), 't' (a 'd'/'m'/'u', b x, c y), 'w' (a travel),
+                                                     'p' (a controller: a its buttons, b c its left stick) */
+
+/* a controller's buttons, as Devices sends them */
+enum { PAD_A = 0x1, PAD_B = 0x2, PAD_X = 0x4, PAD_Y = 0x8, PAD_LB = 0x10, PAD_RB = 0x20, PAD_VIEW = 0x40, PAD_MENU = 0x80,
+       PAD_UP = 0x800, PAD_DOWN = 0x1000, PAD_LEFT = 0x2000, PAD_RIGHT = 0x4000 };
 void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* ---------------------------------------------------------------------------------------------

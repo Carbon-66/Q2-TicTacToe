@@ -4,6 +4,15 @@ A Q2 Pod ([DiamondBond/q2-pod](https://github.com/DiamondBond/q2-pod)) card game
 three levels, or a friend on the same Q2. It runs from Library -> Games like Challenger Deep and
 Wordle, owns the screen while it runs, and leaves the music playing.
 
+It reads an Xbox controller or another Bluetooth gamepad through
+[Devices](https://github.com/DiamondBond/q2-devices) (`needs=devices` in `card/q2app`, so the App
+Store installs it with the game). `src/q2.c` binds `/tmp/q2-devices.pad`, where Devices sends each
+report as `p BUTTONS LX LY RX RY LT RT` and presses none of the Q2's controls but the Xbox button
+(Return), and removes it at the end so Devices drives the Q2 again. `src/game.c` turns the reports
+into moves: D-pad or left stick (Devices' own stick thresholds; a new direction waits 60 ms for
+its partner, so a diagonal is one step; held directions repeat), A, B or Menu, LB and RB. The
+controller moves anywhere on the board, filled squares included, so no layout can corner it. `test/drive.py`'s `pad` scenario sends reports as Devices does.
+
 The player's guide (install, modes, controls) is [card/README.txt](card/README.txt), copied into
 the card folder as `README.txt`.
 

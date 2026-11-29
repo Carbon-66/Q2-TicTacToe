@@ -1,2 +1,3 @@
 name=Tic-Tac-Toe
 game=1
+needs=devices

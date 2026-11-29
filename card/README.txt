@@ -28,6 +28,17 @@ CONTROLS
   Hold Return    leave the game from anywhere (Q2 Pod's own)
 The music keeps playing: Play/Pause and the side buttons stay the player's.
 
+A CONTROLLER
+An Xbox controller or another Bluetooth gamepad works through Devices, which the App Store
+installs with the game. Pair it in System settings -> Bluetooth.
+  D-pad / left stick   move anywhere on the board, diagonals too (two D-pad directions
+                       together, or the stick at an angle); in the menu, up and down, and
+                       left and right to change the Q2's level
+  A                    play in the highlighted square / pick; after a round, the next
+  B or Menu            back to the menu
+  LB / RB              the previous / next empty square, as the wheel
+  Xbox button          Return; hold it to leave the game
+
 FILES
   q2-tictactoe     the game
   tictactoe.sav    the Q2's level, and your record against it at each level
